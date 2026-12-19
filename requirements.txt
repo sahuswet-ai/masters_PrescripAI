@@ -1,0 +1,10 @@
+streamlit
+torch
+transformers>=4.40
+datasets>=2.18
+accelerate>=0.28
+seqeval>=1.2
+scikit-learn
+pandas
+Pillow
+sentencepiece
