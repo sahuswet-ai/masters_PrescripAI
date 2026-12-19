@@ -18,12 +18,14 @@ together in one place.
 - Review extracted information and save records to a local SQLite database.
 - Search saved medication history and compare rule-based and transformer
   extraction.
+- Manually log a dose as taken against a saved medication record, then review
+  recent entries. Each entry requires explicit user confirmation.
 
 ## Ideas for future development
 
 These are planned directions, not features currently implemented:
 
-- A user-confirmed medication-taking log and optional reminders.
+- Optional reminders based on a user-entered schedule.
 - Opt-in extraction of pharmacy, date, and amount from receipts or messages.
 - Plain-language medicine information from a photograph of packaging or a
   label.
@@ -53,10 +55,14 @@ diagnose conditions, recommend medicines or doses, verify that a medicine is
 safe, or replace a clinician or pharmacist. AI extraction can be wrong; review
 all details with a qualified professional before relying on them.
 
+The dose log records only entries a user explicitly confirms. It does not infer
+whether a dose was due or missed, calculate adherence, or send reminders.
+
 Do not use real patient information in demos or commit personal health data.
-The app writes its local history to `medication_history.db`, which is ignored by
-Git. The OCR model is fetched from Hugging Face; review the model's terms and
-privacy implications before using the app with sensitive information.
+The app writes prescription history and dose logs to the local
+`medication_history.db`, which is ignored by Git. The OCR model is fetched from
+Hugging Face; review the model's terms and privacy implications before using
+the app with sensitive information.
 
 ## Technology
 

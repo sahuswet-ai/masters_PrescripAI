@@ -363,7 +363,9 @@ st.info(
 
 def get_connection():
 
-    return sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
 
 
 
@@ -404,6 +406,22 @@ def init_db():
         """
 
     )
+    cur.execute(
+
+        """
+        CREATE TABLE IF NOT EXISTS medication_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            record_id INTEGER NOT NULL,
+            taken_at TEXT NOT NULL,
+            note TEXT,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (record_id)
+                REFERENCES medication_history(id)
+                ON DELETE CASCADE
+        )
+        """
+
+    )
 
     # Simple migration for databases created by the earlier Phase 4 app.
 
@@ -433,6 +451,58 @@ def init_db():
 
     conn.close()
 
+
+def add_taken_log(record_id, taken_at, note=""):
+
+    conn = get_connection()
+    cursor = conn.execute(
+        """
+        INSERT INTO medication_events (
+            record_id,
+            taken_at,
+            note,
+            created_at
+        )
+        SELECT ?, ?, ?, ?
+        WHERE EXISTS (
+            SELECT 1 FROM medication_history WHERE id = ?
+        )
+        """,
+        (
+            record_id,
+            taken_at,
+            note.strip() or None,
+            datetime.now().astimezone().isoformat(timespec="seconds"),
+            record_id,
+        ),
+    )
+    if cursor.rowcount != 1:
+        conn.close()
+        raise ValueError("The selected medication record no longer exists.")
+    conn.commit()
+    conn.close()
+
+
+def load_taken_logs():
+
+    conn = get_connection()
+    logs = pd.read_sql_query(
+        """
+        SELECT
+            e.id,
+            e.taken_at,
+            h.medicine,
+            h.dosage,
+            e.note
+        FROM medication_events AS e
+        JOIN medication_history AS h
+            ON h.id = e.record_id
+        ORDER BY e.taken_at DESC, e.id DESC
+        """,
+        conn,
+    )
+    conn.close()
+    return logs
 
 
 def add_record(
@@ -1338,8 +1408,9 @@ tabs = st.tabs(
 
         "🔬 Model Comparison",
 
-    ]
+        "🕒 Dose Log",
 
+    ]
 )
 
 # ------------------------------------------------------------
@@ -1423,72 +1494,37 @@ with tabs[0]:
                 type="primary",
 
             ):
+                if not os.path.isdir(NER_MODEL_PATH):
+                    st.error(
+                        "The local NER model is missing, so extraction cannot "
+                        "continue. Add the trained model at "
+                        f"`{NER_MODEL_PATH}` and try again."
+                    )
+                else:
+                    with st.spinner(
+                        "Running OCR..."
+                    ):
+                        ocr_text = run_ocr(image)
 
-                with st.spinner(
-
-                    "Running OCR..."
-
-                ):
-
-                    ocr_text = run_ocr(image)
-
-                with st.spinner(
-
-                    "Running PrescripAI..."
-
-                ):
-
-                    transformer_result = (
-
-                        raw_transformer_entities(
-
+                    with st.spinner(
+                        "Running PrescripAI..."
+                    ):
+                        transformer_result = raw_transformer_entities(
                             ocr_text
-
+                        )
+                        final_result = hybrid_extract(
+                            ocr_text
                         )
 
-                    )
+                    st.session_state["ocr_text"] = ocr_text
+                    st.session_state["transformer_result"] = transformer_result
+                    st.session_state["final_result"] = final_result
+                    st.session_state["source_file"] = uploaded.name
 
-                    final_result = hybrid_extract(
-
-                        ocr_text
-
-                    )
-
-                st.session_state[
-
-                    "ocr_text"
-
-                ] = ocr_text
-
-                st.session_state[
-
-                    "transformer_result"
-
-                ] = transformer_result
-
-                st.session_state[
-
-                    "final_result"
-
-                ] = final_result
-
-                st.session_state[
-
-                    "source_file"
-
-                ] = uploaded.name
-
-                for field in TARGET_FIELDS:
-
-                    st.session_state[
-
-                        f"verified_{field}"
-
-                    ] = ", ".join(
-
-                        final_result.get(field, [])
-
-                    )
+                    for field in TARGET_FIELDS:
+                        st.session_state[f"verified_{field}"] = ", ".join(
+                            final_result.get(field, [])
+                        )
 
     if "ocr_text" in st.session_state:
 
@@ -2353,3 +2389,119 @@ st.caption(
     "information extraction and medication-history organization."
 
 )
+
+# ------------------------------------------------------------
+# TAB 5 — USER-CONFIRMED DOSE LOG
+# ------------------------------------------------------------
+
+with tabs[4]:
+
+    st.markdown(
+        '<div class="section-kicker">Personal medication tracking</div>',
+        unsafe_allow_html=True,
+    )
+    st.header("Dose log")
+    st.markdown(
+        '<div class="section-lead">Record a dose only after you confirm it was taken.</div>',
+        unsafe_allow_html=True,
+    )
+    st.info(
+        "This log records your entries only. It does not create a dosing "
+        "schedule, send reminders, detect missed doses, or assess adherence."
+    )
+
+    history_for_logging = load_history()
+    trackable_records = history_for_logging[
+        history_for_logging["medicine"].fillna("").str.strip() != ""
+    ]
+
+    if trackable_records.empty:
+        st.info(
+            "Save a reviewed prescription with a medicine name before logging a dose."
+        )
+    else:
+        record_options = trackable_records.to_dict("records")
+
+        def record_label(record):
+            date_label = record["prescription_date"] or "undated record"
+            dosage_label = record["dosage"] or "dosage not recorded"
+            return (
+                f"{record['medicine']} · {dosage_label} · "
+                f"{date_label} · record #{record['id']}"
+            )
+
+        with st.form("dose_log_form"):
+            selected_record = st.selectbox(
+                "Medication record",
+                record_options,
+                format_func=record_label,
+            )
+            taken_date = st.date_input(
+                "Date taken",
+                value=datetime.now().date(),
+            )
+            taken_time = st.time_input(
+                "Time taken",
+                value=datetime.now().time().replace(second=0, microsecond=0),
+            )
+            note = st.text_input(
+                "Optional note",
+                placeholder="For your own record",
+            )
+            confirmed = st.checkbox(
+                "I confirm I took this medicine at the selected date and time."
+            )
+            submitted = st.form_submit_button(
+                "Record dose as taken",
+                type="primary",
+                disabled=not confirmed,
+            )
+
+        if submitted:
+            taken_at = datetime.combine(
+                taken_date,
+                taken_time,
+            ).astimezone().isoformat(timespec="minutes")
+            add_taken_log(
+                selected_record["id"],
+                taken_at,
+                note,
+            )
+            st.success("Dose recorded.")
+            st.rerun()
+
+    dose_logs = load_taken_logs()
+    st.subheader("Recently recorded doses")
+    if dose_logs.empty:
+        st.caption("No doses have been logged yet.")
+    else:
+        dose_logs["taken_at"] = pd.to_datetime(
+            dose_logs["taken_at"],
+            errors="coerce",
+        )
+        logged_today = int(
+            (dose_logs["taken_at"].dt.date == datetime.now().date()).sum()
+        )
+        metric_1, metric_2 = st.columns(2)
+        metric_1.metric("User-confirmed entries", len(dose_logs))
+        metric_2.metric("Logged today", logged_today)
+
+        display_logs = dose_logs[
+            ["taken_at", "medicine", "dosage", "note"]
+        ].copy()
+        display_logs["taken_at"] = display_logs["taken_at"].dt.strftime(
+            "%Y-%m-%d %I:%M %p"
+        )
+        display_logs = display_logs.rename(
+            columns={
+                "taken_at": "Taken at",
+                "medicine": "Medicine",
+                "dosage": "Recorded dosage",
+                "note": "Note",
+            }
+        )
+        st.dataframe(
+            display_logs,
+            width="stretch",
+            hide_index=True,
+        )
