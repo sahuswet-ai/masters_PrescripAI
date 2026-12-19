@@ -885,7 +885,7 @@ def rule_patterns(text):
 
     frequency = re.findall(
 
-        r"\b(?\:every\s+\d+\s+(?\:hours?|days?)|"
+        r"\b(?:every\s+\d+\s+(?:hours?|days?)|"
 
         r"once\s+daily|"
 
@@ -907,7 +907,7 @@ def rule_patterns(text):
 
     duration = re.findall(
 
-        r"\bfor\s+\d+\s+(?\:days?|weeks?|months?)\b",
+        r"\bfor\s+\d+\s+(?:days?|weeks?|months?)\b",
 
         cleaned,
 
